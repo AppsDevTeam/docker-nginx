@@ -1,0 +1,75 @@
+# Build a push appsdevteam/nginx:<verze>-<revize> na Docker Hub (amd64 + arm64).
+#
+# Tydenni rebuild kvuli bezpecnostnim opravam Debianu (`apt-get upgrade` v Dockerfile).
+# Tagy:
+# - <verze>-<revize>-<YYYYMMDD> - neprepisuje se, obsah image je jednoznacne dany (datum buildu).
+#   Projekty pinuji tenhle, bezpecnostni oprava = vedomy bump data.
+# - <verze>-<revize> a <minor> - plovouci, vzdy posledni build.
+# Bump nginx = zmenit `nginx` v matrixu.
+# Zmena image, ktera muze rozbit projekt, = zvysit REVISION, aby ji tydenni rebuild nepodstrcil
+# projektum pripnutym na predchozi revizi.
+#
+# Akce jsou pinovane na SHA commitu (verze v komentari) - workflow ma token s pravem push
+# do organizace appsdevteam, prevzaty tag akce by jinak podstrcil image vsem projektum. Aktualizace
+# navrhuje Dependabot (.github/dependabot.yml).
+#
+# Potrebuje secrets DOCKERHUB_USERNAME a DOCKERHUB_TOKEN (access token s pravem push do appsdevteam/nginx).
+name: build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.github/workflows/build.yml'
+  schedule:
+    # pondeli 04:30 UTC (po appsdevteam/php)
+    - cron: '30 4 * * 1'
+  workflow_dispatch:
+
+env:
+  REVISION: 1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        nginx: ['1.31.10']
+        include:
+          - nginx: '1.31.10'
+            minor: '1.31'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - id: date
+        run: echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      # Datovy tag je neprepisovatelny - druhy build v tentyz den by pod stejnym jmenem podstrcil jiny obsah
+      - id: exists
+        run: |
+          tag="appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}"
+          if docker manifest inspect "$tag" > /dev/null 2>&1; then
+            echo "::warning::$tag uz existuje, datove tagy se neprepisuji - preskoceno"
+            echo "exists=1" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.exists.outputs.exists != '1'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            NGINX_VERSION=${{ matrix.nginx }}
+          # bez cache: tydenni rebuild musi znovu stahnout apt balicky i base image
+          no-cache: true
+          pull: true
+          push: true
+          tags: |
+            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}
+            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}
+            appsdevteam/nginx:${{ matrix.minor }}
