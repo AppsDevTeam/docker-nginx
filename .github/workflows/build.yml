@@ -58,7 +58,29 @@ jobs:
             echo "::warning::$tag uz existuje, datove tagy se neprepisuji - preskoceno"
             echo "exists=1" >> "$GITHUB_OUTPUT"
           fi
-      - if: steps.exists.outputs.exists != '1'
+      # Druhy pokus za 30 min: tydenni build stahuje z Debianu, pkg-oss, nginx.org a GitHubu (modul brotli) a
+      # vypadek kterehokoli by jinak odlozil bezpecnostni opravy o tyden. Trvalou chybu (modul nejde
+      # zkompilovat s novou verzi nginx) neopravi, ta vyjde najevo pri bumpu nginx.
+      - id: build1
+        if: steps.exists.outputs.exists != '1'
+        continue-on-error: true
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            NGINX_VERSION=${{ matrix.nginx }}
+          # bez cache: tydenni rebuild musi znovu stahnout apt balicky i base image
+          no-cache: true
+          pull: true
+          push: true
+          tags: |
+            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}
+            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}
+            appsdevteam/nginx:${{ matrix.minor }}
+      - if: steps.build1.outcome == 'failure'
+        run: sleep 1800
+      - if: steps.build1.outcome == 'failure'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
