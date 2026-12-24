@@ -1,12 +1,18 @@
 # Build a push appsdevteam/nginx:<verze>-<revize> na Docker Hub (amd64 + arm64).
 #
-# Tydenni rebuild kvuli bezpecnostnim opravam Debianu (`apt-get upgrade` v Dockerfile).
+# Nova verze image jen pri zmene obsahu - na novy datovy tag muze navazat automaticke nasazeni, proto
+# nesmi vzniknout bez duvodu. Denni beh nejdriv levne zkontroluje, jestli je co aktualizovat (novy
+# digest oficialniho nginx, balicky k `apt-get upgrade` v poslednim vydanem image). Kdyz ano, postavi
+# kandidata (tag <verze>-<revize>-candidate), porovna jeho obsah s poslednim vydanym (verze balicku,
+# `nginx -V`) a vyda ho jen pri rozdilu. Push do main a workflow_dispatch s force vydaji vzdy.
 # Tagy:
-# - <verze>-<revize>-<YYYYMMDD> - neprepisuje se, obsah image je jednoznacne dany (datum buildu).
-#   Projekty pinuji tenhle, bezpecnostni oprava = vedomy bump data.
-# - <verze>-<revize> a <minor> - plovouci, vzdy posledni build.
+# - <verze>-<revize>-<YYYYMMDD> - neprepisuje se, obsah image je jednoznacne dany (datum vydani).
+#   Projekty pinuji tenhle.
+# - <verze>-<revize> a <minor> - plovouci, vzdy posledni vydany.
+# - <verze>-<revize>-candidate - posledni postaveny kandidat, i nevydany (jeho label base.digest je
+#   zaklad, nad kterym se naposledy stavelo - denni kontrola podle nej pozna novy oficialni image).
 # Bump nginx = zmenit `nginx` v matrixu.
-# Zmena image, ktera muze rozbit projekt, = zvysit REVISION, aby ji tydenni rebuild nepodstrcil
+# Zmena image, ktera muze rozbit projekt, = zvysit REVISION, aby ji nove vydani nepodstrcilo
 # projektum pripnutym na predchozi revizi.
 #
 # Akce jsou pinovane na SHA commitu (verze v komentari) - workflow ma token s pravem push
@@ -23,9 +29,19 @@ on:
       - 'Dockerfile'
       - '.github/workflows/build.yml'
   schedule:
-    # pondeli 04:30 UTC (po appsdevteam/php)
-    - cron: '30 4 * * 1'
+    # denne 04:30 UTC (po appsdevteam/php)
+    - cron: '30 4 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Vydat i bez zmeny obsahu'
+        type: boolean
+        default: false
+
+# Kandidat je jeden tag na verzi - dva behy naraz by si ho prepsaly pod rukama
+concurrency:
+  group: build
+  cancel-in-progress: false
 
 env:
   REVISION: 1
@@ -41,6 +57,10 @@ jobs:
           - nginx: '1.31.10'
             minor: '1.31'
     steps:
+      - run: |
+          echo "IMAGE=appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}" >> "$GITHUB_ENV"
+          echo "CANDIDATE=appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-candidate" >> "$GITHUB_ENV"
+          echo "BASE=nginx:${{ matrix.nginx }}" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -58,11 +78,34 @@ jobs:
             echo "::warning::$tag uz existuje, datove tagy se neprepisuji - preskoceno"
             echo "exists=1" >> "$GITHUB_OUTPUT"
           fi
-      # Druhy pokus za 30 min: tydenni build stahuje z Debianu, pkg-oss, nginx.org a GitHubu (modul brotli) a
-      # vypadek kterehokoli by jinak odlozil bezpecnostni opravy o tyden. Trvalou chybu (modul nejde
+      - id: base
+        run: echo "digest=$(docker buildx imagetools inspect "$BASE" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
+      - id: check
+        if: steps.exists.outputs.exists != '1' && github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          if ! docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            reason="zadny vydany image $IMAGE"
+          elif [ "$(docker buildx imagetools inspect "$CANDIDATE" \
+              --format '{{index (index .Image "linux/amd64").Config.Labels "org.opencontainers.image.base.digest"}}' 2> /dev/null)" \
+              != "${{ steps.base.outputs.digest }}" ]; then
+            reason="novy $BASE (${{ steps.base.outputs.digest }})"
+          else
+            upgradable=$(docker run --rm --user 0 --entrypoint sh "$IMAGE" -c \
+              'apt-get update -qq > /dev/null && apt-get -s upgrade | sed -n "s/^Inst \([^ ]*\).*/\1/p"')
+            [ -z "$upgradable" ] || reason="balicky k aktualizaci: $(echo $upgradable)"
+          fi
+          if [ -n "${reason:-}" ]; then
+            echo "build=1" >> "$GITHUB_OUTPUT"
+            echo "Build: $reason" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Bez zmeny - neni co aktualizovat" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # Druhy pokus za 30 min: build stahuje z Debianu, pkg-oss, nginx.org a GitHubu (modul brotli) a
+      # vypadek kterehokoli by jinak odlozil bezpecnostni opravy. Trvalou chybu (modul nejde
       # zkompilovat s novou verzi nginx) neopravi, ta vyjde najevo pri bumpu nginx.
       - id: build1
-        if: steps.exists.outputs.exists != '1'
+        if: steps.exists.outputs.exists != '1' && (github.event_name != 'schedule' || steps.check.outputs.build == '1')
         continue-on-error: true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -70,28 +113,64 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: |
             NGINX_VERSION=${{ matrix.nginx }}
-          # bez cache: tydenni rebuild musi znovu stahnout apt balicky i base image
+          labels: |
+            org.opencontainers.image.base.name=${{ env.BASE }}
+            org.opencontainers.image.base.digest=${{ steps.base.outputs.digest }}
+          # bez cache: build musi znovu stahnout apt balicky i base image
           no-cache: true
           pull: true
           push: true
-          tags: |
-            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}
-            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}
-            appsdevteam/nginx:${{ matrix.minor }}
+          tags: ${{ env.CANDIDATE }}
       - if: steps.build1.outcome == 'failure'
         run: sleep 1800
-      - if: steps.build1.outcome == 'failure'
+      - id: build2
+        if: steps.build1.outcome == 'failure'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           build-args: |
             NGINX_VERSION=${{ matrix.nginx }}
-          # bez cache: tydenni rebuild musi znovu stahnout apt balicky i base image
+          labels: |
+            org.opencontainers.image.base.name=${{ env.BASE }}
+            org.opencontainers.image.base.digest=${{ steps.base.outputs.digest }}
           no-cache: true
           pull: true
           push: true
-          tags: |
-            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}
-            appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}
-            appsdevteam/nginx:${{ matrix.minor }}
+          tags: ${{ env.CANDIDATE }}
+      # Obsah = verze balicku a `nginx -V` (verze, volby buildu). Datum buildu ani digest se nepocitaji -
+      # novy digest se stejnym obsahem neni duvod k vydani.
+      - id: compare
+        if: steps.build1.outcome == 'success' || steps.build2.outcome == 'success'
+        run: |
+          set -euo pipefail
+          content() {
+            docker pull -q "$1" > /dev/null
+            docker run --rm --user 0 --entrypoint sh "$1" -c 'dpkg-query -W -f "\${Package} \${Version}\n"; nginx -V 2>&1'
+          }
+          content "$CANDIDATE" > candidate.txt
+          # Jen chybejici tag = prvni vydani; jinou chybu stazeni (vypadek, limit) nebrat jako zmenu
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            content "$IMAGE" > current.txt
+            diff current.txt candidate.txt > changes.txt || true
+          else
+            echo "zadny vydany image $IMAGE" > changes.txt
+          fi
+          if [ -s changes.txt ]; then
+            echo "publish=1" >> "$GITHUB_OUTPUT"
+            { echo "### Zmeny proti $IMAGE"; echo '```'; cat changes.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ github.event_name }}" = push ] || [ "${{ inputs.force }}" = true ]; then
+            echo "publish=1" >> "$GITHUB_OUTPUT"
+            echo "Obsah beze zmeny, vydano kvuli ${{ github.event_name }}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Kandidat ma stejny obsah jako $IMAGE - nevydano" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # Vydani = tagy na kandidata (stejny digest, nic se nestavi znovu)
+      - if: steps.compare.outputs.publish == '1'
+        run: |
+          docker buildx imagetools create \
+            -t "appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}" \
+            -t "$IMAGE" \
+            -t "appsdevteam/nginx:${{ matrix.minor }}" \
+            "$CANDIDATE"
+          echo "Vydano: appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}" >> "$GITHUB_STEP_SUMMARY"

@@ -3,16 +3,18 @@
 ## appsdevteam/nginx
 
 Webovy server projektu (recept `basic` adt/recipes), platformy `linux/amd64` a `linux/arm64`: oficialni image
-`nginx` (Debian) s bezpecnostnimi opravami Debianu (`apt-get upgrade`), ktery se prestavuje kazdy tyden.
+`nginx` (Debian) s bezpecnostnimi opravami Debianu (`apt-get upgrade`). Nova verze vznika jen pri zmene obsahu
+(oprava v Debianu, novy oficialni image, zmena Dockerfile) - viz Vydani.
 
 Tagy:
 
 - `<verze>-<revize>-<YYYYMMDD>`, napr. `1.31.10-1-20261209` - neprepisuje se, obsah je jednoznacne dany datem
-  buildu. Projekty pinuji tenhle (`NGINX_IMAGE` v `config/.env.skeleton` receptu), bezpecnostni oprava = vedomy
-  bump data. V jeden den vznika nejvys jeden build.
-- `<verze>-<revize>` a `<minor>` (`1.31`) - plovouci, vzdy posledni build.
+  vydani. Projekty pinuji tenhle (`NGINX_IMAGE` v `config/.env.skeleton` receptu). Novy datovy tag = zmeneny
+  obsah, nikdy jen rebuild beze zmeny. V jeden den vznika nejvys jedno vydani.
+- `<verze>-<revize>` a `<minor>` (`1.31`) - plovouci, vzdy posledni vydani.
+- `<verze>-<revize>-candidate` - posledni postaveny kandidat, i nevydany. Neni pro projekty.
 
-Revize se zvysuje pri zmene image, ktera muze rozbit projekt - tydenni rebuild s opravami ji nemeni.
+Revize se zvysuje pri zmene image, ktera muze rozbit projekt - vydani s opravami ji nemeni.
 
 ### Proc ne nginx-unprivileged
 
@@ -40,5 +42,16 @@ proto bezi dele.
 
 ## Vydani
 
-Bump nginx = `nginx` a `minor` v matrixu `.github/workflows/build.yml`, push do `main` image postavi. Workflow
+Bump nginx = `nginx` a `minor` v matrixu `.github/workflows/build.yml`, push do `main` image postavi a vyda. Workflow
 potrebuje secrets `DOCKERHUB_USERNAME` a `DOCKERHUB_TOKEN` s pravem push do `appsdevteam/nginx`.
+
+Denni beh (04:30 UTC) vyda novou verzi jen pri zmene obsahu:
+
+1. Kontrola bez buildu: novy digest oficialniho `nginx:<verze>` (proti labelu `org.opencontainers.image.base.digest`
+   kandidata), nebo balicky k aktualizaci v poslednim vydanem image (`apt-get -s upgrade`). Kdyz nic, konec.
+2. Build kandidata (`<verze>-<revize>-candidate`); pri selhani druhy pokus za 30 min (vypadek Debianu, pkg-oss, GitHubu).
+3. Porovnani obsahu kandidata s poslednim vydanym: verze balicku (`dpkg-query`) a `nginx -V`. Rozdil jde do souhrnu
+   behu na GitHubu, vydani = tagy na kandidata (stejny digest). Beze zmeny se nic nevyda.
+
+Push do `main` a rucni spusteni s `force` vydaji i beze zmeny obsahu. Rucni spusteni bez `force` postavi a porovna
+(bez kontroly v kroku 1).
