@@ -9,6 +9,8 @@
 # - <verze>-<revize>-<YYYYMMDD> - neprepisuje se, obsah image je jednoznacne dany (datum vydani).
 #   Projekty pinuji tenhle.
 # - <verze>-<revize> a <minor> - plovouci, vzdy posledni vydany.
+# - <minor>-<revize> - plovouci rada: posledni vydany bez prechodu na jiny minor nebo revizi. Patri do
+#   kodu projektu (recept), presny datovy tag k ni pri deployi dohleda deploy brana.
 # - <verze>-<revize>-candidate - posledni postaveny kandidat, i nevydany (jeho label base.digest je
 #   zaklad, nad kterym se naposledy stavelo - denni kontrola podle nej pozna novy oficialni image).
 # Bump nginx = zmenit `nginx` v matrixu.
@@ -78,6 +80,9 @@ jobs:
             echo "::warning::$tag uz existuje, datove tagy se neprepisuji - preskoceno"
             echo "exists=1" >> "$GITHUB_OUTPUT"
           fi
+      # Rada ukazuje na posledni vydany image, i kdyz dnesni vydani uz je (novy druh tagu, zmena REVISION)
+      - if: steps.exists.outputs.exists == '1'
+        run: docker buildx imagetools create -t "appsdevteam/nginx:${{ matrix.minor }}-${{ env.REVISION }}" "$IMAGE"
       - id: base
         run: echo "digest=$(docker buildx imagetools inspect "$BASE" --format '{{.Manifest.Digest}}')" >> "$GITHUB_OUTPUT"
       - id: check
@@ -172,5 +177,6 @@ jobs:
             -t "appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}" \
             -t "$IMAGE" \
             -t "appsdevteam/nginx:${{ matrix.minor }}" \
+            -t "appsdevteam/nginx:${{ matrix.minor }}-${{ env.REVISION }}" \
             "$CANDIDATE"
           echo "Vydano: appsdevteam/nginx:${{ matrix.nginx }}-${{ env.REVISION }}-${{ steps.date.outputs.date }}" >> "$GITHUB_STEP_SUMMARY"

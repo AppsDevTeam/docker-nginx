@@ -12,6 +12,8 @@ Tagy:
   vydani. Projekty pinuji tenhle (`NGINX_IMAGE` v `config/.env.skeleton` receptu). Novy datovy tag = zmeneny
   obsah, nikdy jen rebuild beze zmeny. V jeden den vznika nejvys jedno vydani.
 - `<verze>-<revize>` a `<minor>` (`1.31`) - plovouci, vzdy posledni vydani.
+- `<minor>-<revize>` (`1.31-1`) - plovouci rada: opravy vcetne novych patch verzi nginx, na jiny minor ani
+  revizi sama neprejde.
 - `<verze>-<revize>-candidate` - posledni postaveny kandidat, i nevydany. Neni pro projekty.
 
 Revize se zvysuje pri zmene image, ktera muze rozbit projekt - vydani s opravami ji nemeni.
