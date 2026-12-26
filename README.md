@@ -12,7 +12,8 @@ Tagy:
   vydani. Projekty pinuji tenhle (`NGINX_IMAGE` v `config/.env.skeleton` receptu). Novy datovy tag = zmeneny
   obsah, nikdy jen rebuild beze zmeny. V jeden den vznika nejvys jedno vydani.
 - `<verze>-<revize>` a `<minor>` (`1.31`) - plovouci, vzdy posledni vydani.
-- `<verze>-<revize>-candidate` - posledni postaveny kandidat, i nevydany. Neni pro projekty.
+- `<minor>-<revize>` (`1.31-1`) - plovouci rada: opravy vcetne novych patch verzi nginx, na jiny minor ani
+  revizi sama neprejde.
 
 Revize se zvysuje pri zmene image, ktera muze rozbit projekt - vydani s opravami ji nemeni.
 
@@ -47,11 +48,12 @@ potrebuje secrets `DOCKERHUB_USERNAME` a `DOCKERHUB_TOKEN` s pravem push do `app
 
 Denni beh (04:30 UTC) vyda novou verzi jen pri zmene obsahu:
 
-1. Kontrola bez buildu: novy digest oficialniho `nginx:<verze>` (proti labelu `org.opencontainers.image.base.digest`
-   kandidata), nebo balicky k aktualizaci v poslednim vydanem image (`apt-get -s upgrade`). Kdyz nic, konec.
-2. Build kandidata (`<verze>-<revize>-candidate`); pri selhani druhy pokus za 30 min (vypadek Debianu, pkg-oss, GitHubu).
-3. Porovnani obsahu kandidata s poslednim vydanym: verze balicku (`dpkg-query`) a `nginx -V`. Rozdil jde do souhrnu
-   behu na GitHubu, vydani = tagy na kandidata (stejny digest). Beze zmeny se nic nevyda.
+1. Kontrola bez buildu: novy digest oficialniho `nginx:<verze>` proti kandidatovi, balicky k aktualizaci ve vydanem
+   image (`apt-get -s upgrade`), nebo commit `Dockerfile`, ktery jeste nevysel. Kdyz nic, konec.
+2. Build kandidata; pri selhani druhy pokus za 30 min (vypadek Debianu, pkg-oss, GitHubu).
+3. Porovnani s vydanym: verze balicku (`dpkg-query`), `nginx -V` a commit `Dockerfile`. Rozdil jde do souhrnu behu na
+   GitHubu, vydani = tagy na kandidata (stejny digest). Beze zmeny se nic nevyda.
 
-Push do `main` a rucni spusteni s `force` vydaji i beze zmeny obsahu. Rucni spusteni bez `force` postavi a porovna
-(bez kontroly v kroku 1).
+Kandidat a kopie vydaneho image jsou v `ghcr.io/appsdevteam/nginx-build` (`candidate-*`, `released-*`), ne na Docker
+Hubu - ten ma limit stahovani na ucet, spolecny s `appsdevteam/php`. Dotazy v `.github/hub.sh` se do nej nepocitaji.
+Rucni spusteni s `force` vyda i beze zmeny.
