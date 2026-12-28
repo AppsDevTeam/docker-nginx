@@ -9,8 +9,8 @@
 # Hub ma limit stahovani na ucet, spolecny s appsdevteam/php. Na nej jdou jen hotove tagy, z nej jen
 # oficialni nginx. Kandidat i vydany nesou v labelech zakladni image a commit Dockerfile.
 # Tagy:
-# - <verze>-<revize>-<YYYYMMDD> - neprepisuje se, obsah image je jednoznacne dany (datum vydani).
-#   Projekty pinuji tenhle.
+# - <verze>-<revize>-<YYYYMMDD>[-<poradi>] - neprepisuje se, obsah image je jednoznacne dany (datum vydani,
+#   druhe vydani tehoz dne ma -2). Projekty pinuji tenhle.
 # - <verze>-<revize> a <minor> - plovouci, vzdy posledni vydany.
 # - <minor>-<revize> - plovouci rada: posledni vydany bez prechodu na jiny minor nebo revizi. Patri do
 #   kodu projektu (recept), presny datovy tag k ni pri deployi dohleda deploy brana.
@@ -75,7 +75,6 @@ jobs:
             echo "RELEASED=ghcr.io/appsdevteam/nginx-build:released-${{ matrix.nginx }}-${{ env.REVISION }}"
             echo "BASE=nginx:${{ matrix.nginx }}"
             echo "COMMIT=$(git log -1 --format=%H -- Dockerfile)"
-            echo "DATE=$(date -u +%Y%m%d)"
           } >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -94,12 +93,6 @@ jobs:
           . .github/hub.sh
           digest=$(hub_digest "$BASE")
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          # Datovy tag je neprepisovatelny - druhe vydani v tentyz den by pod stejnym jmenem podstrcilo jiny
-          # obsah. Zmena se neztrati, vyda ji pristi denni beh (released-* zustane na starem commitu)
-          if hub_tag_exists "$HUB:$NAME-$DATE"; then
-            echo "::warning::$HUB:$NAME-$DATE uz existuje, datove tagy se neprepisuji - preskoceno"
-            exit 0
-          fi
           label() { # <image> <label>
             docker buildx imagetools inspect "$1" --format "{{index (index .Image \"linux/amd64\").Config.Labels \"$2\"}}"
           }
@@ -202,6 +195,8 @@ jobs:
             echo "Kandidat ma stejny obsah jako vydany image - nevydano" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          . .github/hub.sh
+          DATE=$(release_date "$(date -u +%Y%m%d)" "$HUB:$NAME-DATE")
           tag "$HUB:$NAME-$DATE"
           tag "$HUB:$NAME" "$HUB:$MINOR" "$HUB:$MINOR-$REVISION"
           tag "$RELEASED"
