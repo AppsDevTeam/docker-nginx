@@ -10,7 +10,8 @@ Tagy:
 
 - `<verze>-<revize>-<YYYYMMDD>`, napr. `1.31.10-1-20261209` - neprepisuje se, obsah je jednoznacne dany datem
   vydani. Projekty pinuji tenhle (`NGINX_IMAGE` v `config/.env.skeleton` receptu). Novy datovy tag = zmeneny
-  obsah, nikdy jen rebuild beze zmeny. V jeden den vznika nejvys jedno vydani.
+  obsah, nikdy jen rebuild beze zmeny. Druhe vydani tehoz dne ma `-2`
+  (`1.31.10-1-20261209-2`).
 - `<verze>-<revize>` a `<minor>` (`1.31`) - plovouci, vzdy posledni vydani.
 - `<minor>-<revize>` (`1.31-1`) - plovouci rada: opravy vcetne novych patch verzi nginx, na jiny minor ani
   revizi sama neprejde.
