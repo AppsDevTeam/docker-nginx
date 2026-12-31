@@ -28,6 +28,7 @@ Image ma celou konfiguraci webu (`rootfs/etc/nginx/`), projekt mountuje jen svoj
 | `start.sh <stage> [--test]` | start: vygeneruje `/etc/nginx/generated` (tmpfs) z promennych `NGINX_*` a pusti nginx, s `--test` jen `nginx -t` |
 | `stage/tls.conf`, `stage/server.conf` | server pro `local` a `ci` (TLS s `conf.d/nginx-selfsigned.{crt,key}`, porty 443 a 1420), pro ostatni stage |
 | `include/common`, `include/root`, `include/gzip` | casti serveru, vklada je i vlastni server projektu |
+| `include/php` | volani PHP s parametry od proxy, i pro location projektu (napr. vetsi `client_max_body_size` jedne cesty) |
 
 | V projektu (`conf.d/`, vse nepovinne) | |
 |---|---|
@@ -36,7 +37,8 @@ Image ma celou konfiguraci webu (`rootfs/etc/nginx/`), projekt mountuje jen svoj
 | `stage/<stage>.app.conf` | dalsi servery stage, `${NGINX_*}` se dosadi |
 | `stage/<stage>.conf` | vlastni server misto toho z image |
 
-Promenne: `NGINX_RELEASE` (`current` / `release`), `NGINX_PHP` (`php:9000`), `NGINX_REAL_IP_FROM` (IP nebo CIDR edge proxy,
+Promenne: `NGINX_PORT` (80), `NGINX_MAX_BODY` (100M), `NGINX_RELEASE` (`current` / `release`), `NGINX_PHP` (`php:9000`, i IP),
+`NGINX_REAL_IP_FROM` (IP nebo CIDR edge proxy,
 vic carkou; prazdna = hlavickam proxy se neveri), `NGINX_LIMIT_REQ_RATE`, `_BURST`, `_LOG_LEVEL`. Spusteni:
 
 ```yaml

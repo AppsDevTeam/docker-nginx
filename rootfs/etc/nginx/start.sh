@@ -10,12 +10,21 @@ test=$2
 
 release=${NGINX_RELEASE:-current}
 php=${NGINX_PHP:-php:9000}
-if ! printf '%s' "$release" | grep -Eq '^(current|release)$' || ! printf '%s' "$php" | grep -Eq '^[a-z0-9_-]+:[0-9]+$'; then
-	echo "NGINX_RELEASE=$release (current nebo release) nebo NGINX_PHP=$php (<sluzba>:<port>) neplati" >&2
+if ! printf '%s' "$release" | grep -Eq '^(current|release)$' || ! printf '%s' "$php" | grep -Eq '^[a-z0-9_.-]+:[0-9]+$'; then
+	echo "NGINX_RELEASE=$release (current nebo release) nebo NGINX_PHP=$php (<sluzba nebo IP>:<port>) neplati" >&2
 	exit 1
 fi
 # mapa s konstantou = promenna: fastcgi_pass s ni preklada jmeno az pri pozadavku (nginx.conf)
 printf 'map $host $app_release { default %s; }\nmap $host $fpm { default %s; }\n' "$release" "$php" > /etc/nginx/generated/app.conf
+
+port=${NGINX_PORT:-80}
+# Vychozi strop stejny jako post_max_size a upload_max_filesize v php.ini base image appsdevteam/php
+max_body=${NGINX_MAX_BODY:-100M}
+if ! printf '%s' "$port" | grep -Eq '^[0-9]+$' || ! printf '%s' "$max_body" | grep -Eq '^[0-9]+[kKmMgG]?$'; then
+	echo "NGINX_PORT=$port (cislo) nebo NGINX_MAX_BODY=$max_body (napr. 100M) neplati" >&2
+	exit 1
+fi
+printf 'listen %s default_server;\nclient_max_body_size %s;\n' "$port" "$max_body" > /etc/nginx/generated/server.conf
 
 : > /etc/nginx/generated/real-ip.conf
 : > /etc/nginx/generated/edge-proxy.geo
