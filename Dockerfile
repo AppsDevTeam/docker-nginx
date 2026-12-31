@@ -1,7 +1,7 @@
 # appsdevteam/nginx - webovy server projektu (recept basic adt/recipes): oficialni nginx (Debian) s tydne
 # aplikovanymi bezpecnostnimi opravami. Oficialni image, ne nginx-unprivileged: ten vystavuje jen 8080
 # a nginx-proxy by u kontejneru s jedinym vystavenym portem sel na nej - projekty posloucha na 80. Neroot
-# zajisti projekt (user v compose, pid a *_temp_path v /tmp v nginx.conf receptu), port 80 jde v Dockeru
+# zajisti projekt (user v compose; pid a *_temp_path v /tmp ma nginx.conf), port 80 jde v Dockeru
 # otevrit i bez capabilities.
 #
 # Verze nginx se predava z workflow (.github/workflows/build.yml). Lokalne:
@@ -11,8 +11,7 @@ ARG NGINX_VERSION
 # Moduly brotli (ngx_http_brotli_filter_module a ngx_http_brotli_static_module): edge proxy nekomprimuje, kompresi
 # dela nginx projektu a brotli je proti gzipu o dalsi procenta mensi. Oficialni image je nema - balicek
 # nginx-module-brotli se stavi z pkg-oss pro presne tuto verzi nginx stejne jako v oficialnim
-# nginx/docker-nginx modules/Dockerfile (ENABLED_MODULES=brotli). Nactou se az load_module v nginx.conf
-# projektu, image bez nej se chova jako driv.
+# nginx/docker-nginx modules/Dockerfile (ENABLED_MODULES=brotli). Nacita je load_module v nginx.conf.
 FROM nginx:${NGINX_VERSION} AS brotli
 SHELL ["/bin/bash", "-exo", "pipefail", "-c"]
 RUN apt-get update \
@@ -41,3 +40,6 @@ RUN --mount=type=bind,target=/tmp/packages/,source=/tmp/packages/,from=brotli \
     apt-get update \
     && apt-get install -y --no-install-suggests --no-install-recommends /tmp/packages/nginx-module-brotli_${NGINX_VERSION}*.deb \
     && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
+# Konfigurace webu projektu a jeji start (README, Konfigurace)
+COPY rootfs/ /

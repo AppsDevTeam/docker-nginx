@@ -1,0 +1,148 @@
+listen 80 default_server;
+
+server_name _;
+
+index index.php;
+
+access_log off;
+
+# Bezpecnostni hlavicky pro odpovedi aplikace.
+#
+# POZOR: `add_header` se z tohoto (server) urovne dedi do location bloku POUZE tehdy,
+# kdyz si location zadny vlastni `add_header` nedefinuje. Blok se statickymi soubory nize
+# vlastni hlavicky ma, takze jsou tam tyhle zopakovane - bez toho by o ne prisel.
+# Pri pridavani dalsi hlavicky je potreba doplnit ji na obe mista.
+#
+# X-Frame-Options zamerne nenastavujeme, posila ho Nette (SAMEORIGIN) - jinak by odpoved
+# nesla hlavicku dvakrat, coz scannery hlasi jako chybu konfigurace.
+#
+# Strict-Transport-Security zamerne nenastavujeme: v produkci ho u vsech odpovedi (aplikace,
+# staticke soubory, 404) pridava uz reverzni proxy, ktera terminuje TLS. Vlastni
+# `add_header` tady by zpusobil, ze odpoved ponese hlavicku dvakrat. Lokalne se HSTS neposila,
+# aby si prohlizec neulozil HSTS politiku pro vyvojove domeny .loc a nevynucoval na nich HTTPS.
+# Aplikace muze hlavicku poslat sama, pak ji nginx neprida (mapy v nginx.conf).
+add_header X-Content-Type-Options $x_content_type_options always;
+add_header Referrer-Policy $referrer_policy always;
+
+# Skripty a styly s ceskymi texty a komentari: bez charsetu v Content-Type je prohlizec cte v kodovani
+# stranky, ktera je vlozila (napr. web partnera ve windows-1250), a texty rozbije. Vychozi charset_types
+# nginxu nema text/css, seznam ho proto nahrazuje cely (text/html je v nem vzdy). application/json ne -
+# JSON je vzdy UTF-8 a parametr charset pro nej neexistuje (RFC 8259). Odpoved PHP, ktera charset uz ma,
+# nginx nemeni.
+charset utf-8;
+charset_types text/plain text/xml text/css application/javascript application/rss+xml;
+
+location / {
+	try_files $uri $uri/ /index.php?$args;
+}
+
+# Aplikace ma jediny vstupni bod (front controller), takze PHP se spousti VYHRADNE pres nej.
+# Diky tomu nelze spustit zadny jiny .php soubor - vcetne podvrzeneho - bez ohledu na prava
+# a zapisovatelnost.
+location = /index.php {
+	# limit_req podle NGINX_LIMIT_REQ_RATE/_BURST (nginx.conf), ve vychozim stavu prazdny
+	include /etc/nginx/generated/limit-req.conf;
+	fastcgi_pass $fpm;
+	fastcgi_index index.php;
+	include fastcgi_params;
+
+	# Port a schema nastavuje nginx: za proxy z hlavicky, lokalne z vlastniho spojeni (viz mapy
+	# v nginx.conf). `if_not_empty` znamena, ze bez hlavicky zustane hodnota
+	# z fastcgi_params, tedy skutecny port/schema tohoto nginxu.
+	#
+	# HTTP_HOST: $host je hostname bez portu, port doplnuje $host_port_suffix z $server_port.
+	fastcgi_param HTTP_HOST $host$host_port_suffix;
+	fastcgi_param HTTPS $https_param if_not_empty;
+	fastcgi_param SERVER_PORT $forwarded_port if_not_empty;
+	fastcgi_param REQUEST_SCHEME $forwarded_proto if_not_empty;
+	fastcgi_param APP_TEST $app_test;
+	# Hlavicky od proxy jen s hodnotou, ktere nginx veri (mapy v nginx.conf), jinak prazdne - HTTP_* parametr
+	# nahradi hlavicku klienta. PHP je cte primo (adt/configurator: preprod podle X-Forwarded-Port, ladici
+	# rezim podle X-App-Debug-Allowed). Bez if_not_empty: prazdna hodnota musi hlavicku klienta prebit.
+	fastcgi_param HTTP_X_FORWARDED_PORT $forwarded_port;
+	fastcgi_param HTTP_X_FORWARDED_PROTO $forwarded_proto;
+	fastcgi_param HTTP_X_FORWARDED_SSL $forwarded_ssl;
+	fastcgi_param HTTP_X_APP_DEBUG_ALLOWED $app_debug_allowed;
+	fastcgi_param HTTP_X_APP_PREPROD_ALLOWED $app_preprod_allowed;
+	# Soubory posila nginx misto PHP (ADT\Utils\XAccelFileResponse z adt/utils, location /_x_accel/ nize)
+	fastcgi_param X_ACCEL_LOCATION /_x_accel/;
+	fastcgi_param X_ACCEL_ROOT /var/www/html/;
+
+	# Nastaven $realpath_root, aby nebylo třeba resetovat opcache: https://ma.ttias.be/php-opcache-and-symlink-based-deploys/
+	# Opcache se pri deployi presto resetuje - stare releasy by jinak zustaly v pameti
+	# (_clear-opcache v project/makefile).
+	fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+	fastcgi_param DOCUMENT_ROOT $realpath_root;
+
+	try_files $uri =404;
+}
+
+# Skryte soubory (.git, .env, .htaccess ...) se neservíruji nikdy.
+location ~ /\.(?!well-known/) {
+	return 404;
+}
+
+# Nahrane soubory (www/data, na main shared/www/data). Jsou ze stejneho originu jako aplikace,
+# takze nahrany HTML/SVG soubor by se jinak spustil jako jeji stranka (XSS, kradez session).
+# CSP sandbox mu vezme origin i skripty, HTML/SVG/XML se navic jen stahuje. Chybejici soubor
+# jde dal na front controller (projekty si nahledy generuji az na pozadani).
+location ^~ /data/ {
+	try_files $uri /index.php?$args;
+	log_not_found off;
+	expires 365d;
+	add_header Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; media-src 'self'" always;
+	# Zopakovane ze server urovne, viz poznamka o dedeni add_header vyse.
+	add_header X-Content-Type-Options 'nosniff' always;
+	add_header Referrer-Policy 'strict-origin-when-cross-origin' always;
+
+	# ^~ preskakuje regexove location vyse, skryte soubory proto i tady
+	location ~ /\. {
+		return 404;
+	}
+
+	location ~* \.(html?|xhtml|svg|svgz|xml)$ {
+		add_header Content-Disposition attachment always;
+		add_header Content-Security-Policy "sandbox; default-src 'none'" always;
+		add_header X-Content-Type-Options 'nosniff' always;
+		add_header Referrer-Policy 'strict-origin-when-cross-origin' always;
+	}
+}
+
+# Soubory, ktere PHP po overeni pristupu preda nginxu (X-Accel-Redirect) - FPM proces nedrzi stahovani
+# a nepocita ho do max_execution_time. Jen interni presmerovani, z venku 404. Cesta funguje jen pro
+# adresare, ktere nginx mountuje do stejne cesty jako php (stage compose: shared adresare i nginxu).
+location ^~ /_x_accel/ {
+	internal;
+	alias /var/www/html/;
+}
+
+# Musi byt PRED location ~* \.[a-z0-9]+$, jinak by se .php servirovaly jako zdrojovy kod.
+location ~ \.php$ {
+	return 404;
+}
+
+# Projekt (conf.d/include/app, nepovinny - maska v nazvu, include bez ni chybejici soubor odmitne): za zákazem .php (projekt jím nesmí omylem spouštět php soubory), před
+# obecnými statickými soubory - regex location vyhrává první v pořadí souboru.
+include /etc/nginx/conf.d/include/ap[p];
+
+# Manifest generuje aplikace (adt/fancyadmin, presenter Manifest) - obecná location níže by bez souboru
+# vrátila 404 rovnou z nginx a request by do PHP nedošel. Přesná location má přednost před regexem.
+location = /manifest.webmanifest {
+	try_files $uri /index.php?$args;
+}
+
+# Chybejici statika (skenery, stare odkazy) by plnila error log, ktery jde do Lokiho
+location ~* \.[a-z0-9]+$ {
+	access_log off;
+	log_not_found off;
+	expires 365d;
+
+	# Zopakovane ze server urovne, viz poznamka o dedeni add_header vyse.
+	add_header X-Content-Type-Options 'nosniff' always;
+	add_header Referrer-Policy 'strict-origin-when-cross-origin' always;
+}
+
+# Stejny strop jako post_max_size a upload_max_filesize v php.ini base image appsdevteam/php. Telo se
+# nedrzi v pameti (vychozi buffer 16k), vetsi jde do client_body_temp_path v /tmp kontejneru.
+client_max_body_size 100M;
+client_body_timeout 30s;
