@@ -1,0 +1,2 @@
+# current, v kopii pro nezverejnenou verzi release (NGINX_RELEASE, start.sh)
+root /var/www/html/$app_release/www;

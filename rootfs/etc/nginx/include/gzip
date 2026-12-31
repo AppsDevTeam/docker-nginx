@@ -1,0 +1,20 @@
+# Kompresi dela nginx projektu (edge proxy gzipuje jen odpovedi, ktere prisly nekomprimovane, a k .gz/.br
+# z buildu se nedostane). Uroven 5 misto vychozi 1: JS a CSS produkcniho buildu webu o 13 % mensi pri
+# zanedbatelne praci CPU navic. text/html komprimuje gzip vzdy, v typech neni.
+gzip on;
+gzip_comp_level 5;
+gzip_min_length 256;
+# Bez Vary by cache mezi nginx a navstevnikem mohla poslat komprimovanou odpoved klientovi, ktery ji neumi;
+# gzip_proxied any: komprese i u pozadavku s hlavickou Via
+gzip_vary on;
+gzip_proxied any;
+gzip_types text/plain text/css text/xml text/javascript application/javascript application/x-javascript application/json application/ld+json application/manifest+json application/xml application/xml+rss application/rss+xml application/atom+xml image/svg+xml image/x-icon font/ttf font/otf application/vnd.ms-fontobject;
+gzip_static on;
+
+# Proti gzip 5 o dalsi procenta mensi,
+# predkomprimovane .br z buildu (brotli_static) jeste vic.
+brotli on;
+brotli_comp_level 5;
+brotli_min_length 256;
+brotli_types text/plain text/css text/xml text/javascript application/javascript application/x-javascript application/json application/ld+json application/manifest+json application/xml application/xml+rss application/rss+xml application/atom+xml image/svg+xml image/x-icon font/ttf font/otf application/vnd.ms-fontobject;
+brotli_static on;

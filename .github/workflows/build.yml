@@ -2,8 +2,8 @@
 #
 # Nova verze image jen pri zmene obsahu - na novy datovy tag muze navazat automaticke nasazeni, proto
 # nesmi vzniknout bez duvodu. Denni beh nejdriv levne zkontroluje, jestli je co delat: novy digest
-# oficialniho nginx, balicky k `apt-get upgrade` ve vydanem image, nebo nevydany commit Dockerfile. Kdyz ano,
-# postavi kandidata, porovna jeho obsah s vydanym (verze balicku, `nginx -V`) a vyda ho jen pri rozdilu.
+# oficialniho nginx, balicky k `apt-get upgrade` ve vydanem image, nebo nevydany commit Dockerfile ci
+# rootfs/. Kdyz ano, postavi kandidata, porovna jeho obsah s vydanym (verze balicku, `nginx -V`) a vyda ho jen pri rozdilu.
 # workflow_dispatch s force vyda vzdy.
 # Kandidat a kopie vydaneho jsou v ghcr.io/appsdevteam/nginx-build (tagy candidate-* a released-*): Docker
 # Hub ma limit stahovani na ucet, spolecny s appsdevteam/php. Na nej jdou jen hotove tagy, z nej jen
@@ -15,8 +15,8 @@
 # - <minor>-<revize> - plovouci rada: posledni vydany bez prechodu na jiny minor nebo revizi. Patri do
 #   kodu projektu (recept), presny datovy tag k ni pri deployi dohleda deploy brana.
 # Bump nginx = zmenit `nginx` v matrixu.
-# Zmena image, ktera muze rozbit projekt, = zvysit REVISION, aby ji nove vydani nepodstrcilo
-# projektum pripnutym na predchozi revizi.
+# Zmena image, ktera muze rozbit projekt (i nova location v rootfs/, kterou uz muze mit projekt), = zvysit
+# REVISION, aby ji nove vydani nepodstrcilo projektum pripnutym na predchozi revizi.
 #
 # Akce jsou pinovane na SHA commitu (verze v komentari) - workflow ma token s pravem push
 # do organizace appsdevteam, prevzaty tag akce by jinak podstrcil image vsem projektum. Aktualizace
@@ -30,6 +30,7 @@ on:
     branches: [main]
     paths:
       - 'Dockerfile'
+      - 'rootfs/**'
       - '.github/workflows/build.yml'
   schedule:
     # denne 04:30 UTC (po appsdevteam/php)
@@ -74,7 +75,7 @@ jobs:
             echo "CANDIDATE=ghcr.io/appsdevteam/nginx-build:candidate-${{ matrix.nginx }}-${{ env.REVISION }}"
             echo "RELEASED=ghcr.io/appsdevteam/nginx-build:released-${{ matrix.nginx }}-${{ env.REVISION }}"
             echo "BASE=nginx:${{ matrix.nginx }}"
-            echo "COMMIT=$(git log -1 --format=%H -- Dockerfile)"
+            echo "COMMIT=$(git log -1 --format=%H -- Dockerfile rootfs)"
           } >> "$GITHUB_ENV"
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -179,6 +180,7 @@ jobs:
             return 1
           }
           content "$CANDIDATE" > candidate.txt
+          tests/config.sh "$CANDIDATE"
           # Jen chybejici tag = prvni vydani; jinou chybu stazeni nebrat jako zmenu
           if docker manifest inspect "$RELEASED" > /dev/null 2>&1; then
             commit=$(docker buildx imagetools inspect "$RELEASED" \
