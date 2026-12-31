@@ -1,0 +1,35 @@
+# Volani PHP s parametry, kterym aplikace muze verit. Z location = /index.php (include/common) a z location
+# projektu, ktera potrebuje pro jednu cestu jine nastaveni, napr. vetsi telo pozadavku:
+#   location ^~ /api/upload/ { client_max_body_size 65m; rewrite ^ /index.php break; include /etc/nginx/include/php; }
+fastcgi_pass $fpm;
+fastcgi_index index.php;
+include fastcgi_params;
+
+# Port a schema nastavuje nginx: za proxy z hlavicky, lokalne z vlastniho spojeni (viz mapy
+# v nginx.conf). `if_not_empty` znamena, ze bez hlavicky zustane hodnota
+# z fastcgi_params, tedy skutecny port/schema tohoto nginxu.
+#
+# HTTP_HOST: $host je hostname bez portu, port doplnuje $host_port_suffix z $server_port.
+fastcgi_param HTTP_HOST $host$host_port_suffix;
+fastcgi_param HTTPS $https_param if_not_empty;
+fastcgi_param SERVER_PORT $forwarded_port if_not_empty;
+fastcgi_param REQUEST_SCHEME $forwarded_proto if_not_empty;
+fastcgi_param APP_TEST $app_test;
+# Hlavicky od proxy jen s hodnotou, ktere nginx veri (mapy v nginx.conf), jinak prazdne - HTTP_* parametr
+# nahradi hlavicku klienta. PHP je cte primo (adt/configurator: preprod podle X-Forwarded-Port, ladici
+# rezim podle X-App-Debug-Allowed). Bez if_not_empty: prazdna hodnota musi hlavicku klienta prebit.
+fastcgi_param HTTP_X_FORWARDED_PORT $forwarded_port;
+fastcgi_param HTTP_X_FORWARDED_PROTO $forwarded_proto;
+fastcgi_param HTTP_X_FORWARDED_SSL $forwarded_ssl;
+fastcgi_param HTTP_X_APP_DEBUG_ALLOWED $app_debug_allowed;
+fastcgi_param HTTP_X_APP_PREPROD_ALLOWED $app_preprod_allowed;
+# Soubory posila nginx misto PHP (ADT\Utils\XAccelFileResponse z adt/utils, location /_x_accel/ nize)
+fastcgi_param X_ACCEL_LOCATION /_x_accel/;
+fastcgi_param X_ACCEL_ROOT /var/www/html/;
+
+# Nastaven $realpath_root, aby nebylo třeba resetovat opcache: https://ma.ttias.be/php-opcache-and-symlink-based-deploys/
+# Opcache se pri deployi presto resetuje - stare releasy by jinak zustaly v pameti
+# (_clear-opcache v project/makefile).
+fastcgi_param SCRIPT_FILENAME $realpath_root$fastcgi_script_name;
+fastcgi_param DOCUMENT_ROOT $realpath_root;
+
